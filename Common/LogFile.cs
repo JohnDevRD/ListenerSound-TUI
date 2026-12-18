@@ -63,6 +63,6 @@ public static partial class LogFile
         File.Move(path, old);
     }
 
-    [GeneratedRegex(@"\[/\]|\[([a-z][a-z0-9_]*)\]", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\[/\]|\[[a-z][a-z0-9_]*(?:\s+[a-z][a-z0-9_]*)*\]", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex MarkupTagRegex();
 }
