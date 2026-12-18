@@ -527,7 +527,32 @@ public class ServerApp
         });
 
         AnsiConsole.MarkupLine($"[green]✓ Cliente '{Markup.Escape(id)}' agregado[/]");
+        WarnIfAudioMissing(audioFile);
         await WaitForKeyAsync();
+    }
+
+    private void WarnIfAudioMissing(string audioFile)
+    {
+        var fullPath = _config.GetFullAudioPathByName(audioFile);
+        if (File.Exists(fullPath)) return;
+        AnsiConsole.MarkupLine($"[yellow]⚠ No se encontró el archivo de audio[/]: [cyan]{Markup.Escape(fullPath)}[/]");
+    }
+
+    private static string PromptIntervalUnit(string? current = null)
+    {
+        var options = new List<string> { "segundos", "minutos", "horas" };
+        var title = "[bold]Unidad de tiempo[/]";
+        if (!string.IsNullOrEmpty(current))
+        {
+            var normalized = options.Contains(current) ? current : "minutos";
+            options.Remove(normalized);
+            options.Insert(0, normalized);
+            title += $" (actual: {normalized})";
+        }
+        return AnsiConsole.Prompt(
+            new SelectionPrompt<string>()
+                .Title(title)
+                .AddChoices(options));
     }
 
     private async Task EditClientAsync()
@@ -558,6 +583,7 @@ public class ServerApp
 
         _config.Clients[index] = client with { AudioFile = newAudio, Description = newDesc };
         AnsiConsole.MarkupLine($"[green]✓ Cliente '{Markup.Escape(client.Id)}' actualizado[/]");
+        WarnIfAudioMissing(newAudio);
         await WaitForKeyAsync();
     }
 
@@ -690,10 +716,7 @@ private async Task ChangeStartModeAsync()
         var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/]:");
         var intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
-        var intervalUnit = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title("[bold]Unidad de tiempo[/]")
-                .AddChoices("segundos", "minutos", "horas"));
+        var intervalUnit = PromptIntervalUnit();
 
         lock (_configLock)
         {
@@ -721,7 +744,8 @@ private async Task ChangeStartModeAsync()
             return;
         }
 
-        var list = _config.Schedules.Select(s => Markup.Escape($"{s.Id} — {s.Description} (cada {s.IntervalValue} {s.IntervalUnit})")).ToList();
+        var list = _config.Schedules.Select(s =>
+            Markup.Escape($"{s.Id} — {s.Description} (cada {s.IntervalValue} {s.IntervalUnit}) — {(s.Enabled ? "Activa" : "Inactiva")}")).ToList();
         list.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -738,10 +762,9 @@ private async Task ChangeStartModeAsync()
         var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({Markup.Escape(sched.AudioFile)}):", sched.AudioFile);
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(sched.Description)}):", sched.Description);
         var newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
-        var newUnit = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title("[bold]Unidad de tiempo[/]")
-                .AddChoices("segundos", "minutos", "horas"));
+        var newUnit = PromptIntervalUnit(sched.IntervalUnit);
+        var enabled = AnsiConsole.Confirm(
+            $"¿Programación activa? (actual: {(sched.Enabled ? "Sí" : "No")})", sched.Enabled);
 
         lock (_configLock)
         {
@@ -752,7 +775,7 @@ private async Task ChangeStartModeAsync()
                 Description = newDesc,
                 IntervalValue = newInterval,
                 IntervalUnit = newUnit,
-                Enabled = sched.Enabled
+                Enabled = enabled
             };
         }
 
