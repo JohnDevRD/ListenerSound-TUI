@@ -31,6 +31,8 @@ public sealed class WindowsTray : IDisposable
     {
         _pendingVk = VkFromKey(triggerKey);
         _hotkeyActive = _pendingVk != 0;
+        if (!string.IsNullOrWhiteSpace(triggerKey) && _pendingVk == 0)
+            LogFile.Append($"Tecla de disparo no reconocida: '{triggerKey}'. No se registrará hotkey global.");
         _wndProcDelegate ??= WndProc;
         _ctrlHandler ??= CtrlHandler;
         _active = this;
@@ -64,6 +66,9 @@ public sealed class WindowsTray : IDisposable
         try
         {
             var vk = VkFromKey(triggerKey);
+            _pendingVk = vk;
+            if (!string.IsNullOrWhiteSpace(triggerKey) && vk == 0)
+                LogFile.Append($"Tecla de disparo no reconocida: '{triggerKey}'. No se registrará hotkey global.");
             if (_hwnd != IntPtr.Zero)
             {
                 UnregisterHotKey(_hwnd, HotkeyId);
@@ -77,10 +82,6 @@ public sealed class WindowsTray : IDisposable
                 {
                     _hotkeyActive = false;
                 }
-            }
-            else
-            {
-                _pendingVk = vk;
             }
         }
         catch { _hotkeyActive = false; }
@@ -304,7 +305,7 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
                 return (uint)c;
         }
 
-        return 0x73u;
+        return 0u;
     }
 
     private IntPtr LoadAppIcon()

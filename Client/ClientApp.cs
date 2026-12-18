@@ -10,7 +10,7 @@ public class ClientApp
     private readonly ClientConfig _config;
     private readonly string _configPath;
     private readonly string _settingsPath;
-    private ConsoleKey _triggerKey;
+    private ConsoleKey? _triggerKey;
     private TcpClient? _tcpClient;
     private StreamWriter? _writer;
     private CancellationTokenSource _cts = new();
@@ -27,9 +27,15 @@ public class ClientApp
         _config = config;
         _configPath = configPath;
         _settingsPath = settingsPath;
-        _triggerKey = Enum.TryParse<ConsoleKey>(config.TriggerKey, true, out var key)
-            ? key
-            : ConsoleKey.F4;
+        if (Enum.TryParse<ConsoleKey>(config.TriggerKey, true, out var key))
+        {
+            _triggerKey = key;
+        }
+        else
+        {
+            _triggerKey = null;
+            LogFile.Append($"Tecla de disparo no reconocida en client-config.json: '{config.TriggerKey}'. Configure una tecla válida desde el editor (C).");
+        }
     }
 
     public async Task RunAsync()
@@ -337,16 +343,17 @@ private async Task ChangeStartModeAsync()
         var clientId = Markup.Escape(_config.ClientId);
         var serverIp = Markup.Escape(_config.ServerIp);
         var assignedAudio = Markup.Escape(_assignedAudio);
+        var triggerLabel = _triggerKey?.ToString() ?? "sin tecla";
 
         var content = new Markup($@"
 [bold]Cliente:[/] {clientId}
 [bold]Servidor:[/] {serverIp}:{_config.ServerPort}
 [bold]Estado:[/] {_status}
 [bold]Audio Asignado:[/] {assignedAudio}
-[bold]Tecla Disparo:[/] {_triggerKey}
+[bold]Tecla Disparo:[/] {triggerLabel}
 [bold]Último Evento:[/] {_lastEvent}
 
-[dim]Presione [yellow]{_triggerKey}[/] para disparar (funciona desde cualquier ventana)
+[dim]Presione [yellow]{triggerLabel}[/] para disparar (funciona desde cualquier ventana)
 C = Config  |  ESC = Salir
 Minimizar o cerrar oculta la ventana a la bandeja. Doble clic en el icono para volver.[/]
 ");
