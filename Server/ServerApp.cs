@@ -123,7 +123,12 @@ public class ServerApp
         using (var writer = new StreamWriter(tcpClient.GetStream()) { AutoFlush = true })
         {
             string? registerLine;
-            try { registerLine = await reader.ReadLineAsync(); }
+            try
+            {
+                using var registerCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                registerCts.CancelAfter(TimeSpan.FromSeconds(5));
+                registerLine = await reader.ReadLineAsync(registerCts.Token);
+            }
             catch { return; }
 
             if (registerLine == null || !registerLine.StartsWith(Protocol.RegisterPrefix))
@@ -310,6 +315,15 @@ public class ServerApp
 
     private async Task RunSchedulesAsync()
     {
+        // Las programaciones ya habilitadas empiezan a contar desde el arranque:
+        // esperan su intervalo en vez de dispararse todas de golpe al iniciar.
+        var startedAt = DateTime.Now;
+        lock (_configLock)
+        {
+            foreach (var s in _config.Schedules.Where(s => s.Enabled))
+                _lastSchedulePlay[s.Id] = startedAt;
+        }
+
         while (!_cts.IsCancellationRequested)
         {
             // Snapshot bajo lock: el editor puede modificar _config.Schedules en otro hilo.
@@ -729,6 +743,7 @@ private async Task ChangeStartModeAsync()
                 IntervalUnit = intervalUnit,
                 Enabled = true
             });
+            _lastSchedulePlay[id] = DateTime.Now;
         }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(id)}' agregada[/]");
@@ -777,6 +792,8 @@ private async Task ChangeStartModeAsync()
                 IntervalUnit = newUnit,
                 Enabled = enabled
             };
+            if (!sched.Enabled && enabled)
+                _lastSchedulePlay[sched.Id] = DateTime.Now;
         }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(sched.Id)}' actualizada[/]");
