@@ -2,6 +2,7 @@
   "ServerIp": "10.0.0.45",
   "ServerPort": 5000,
   "ClientId": "PC3",
+  "AuthToken": "",
   "TriggerKey": "F8",
   "Description": "Mensaje de bienvenida"
 }

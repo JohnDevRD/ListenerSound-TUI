@@ -66,6 +66,8 @@ Define el puerto, la carpeta de audios y qué audio reproduce cada cliente:
 ```json
 {
   "Port": 5000,
+  "AuthToken": "",
+  "AllowedIps": [],
   "AudioFolder": "C:\\Audios",
   "Clients": [
     {
@@ -92,6 +94,9 @@ Define el puerto, la carpeta de audios y qué audio reproduce cada cliente:
 }
 ```
 
+- `AuthToken`: si está vacío, no se exige autenticación; si tiene valor, todos los clientes deben usar el mismo token.
+- `AllowedIps`: lista opcional de IPs permitidas (vacía = permitir todas).
+
 ### Cliente (`client-config.json`)
 
 Cada PC cliente tiene su propio archivo de configuración:
@@ -101,21 +106,23 @@ Cada PC cliente tiene su propio archivo de configuración:
   "ServerIp": "192.168.1.100",
   "ServerPort": 5000,
   "ClientId": "PC1",
+  "AuthToken": "",
   "TriggerKey": "F4",
   "Description": "Mensaje de bienvenida"
 }
 ```
 
-> **Nota**: `client-config.json` está en `.gitignore` para que cada usuario tenga su configuración local sin subirla al repositorio.
+> **Nota**: `client-config.example.json` es la plantilla versionada. `client-config.json` contiene la configuración local de cada PC (en este repo está versionado aunque figure en `.gitignore`).
 
 ### Editor de configuración integrado
 
-Presioná **C** dentro de la TUI (tanto en servidor como cliente) para abrir un menú interactivo donde podés modificar toda la configuración sin editar archivos JSON manualmente.
+Presioná **C** dentro de la TUI (tanto en servidor como cliente) para abrir un menú interactivo donde podés modificar toda la configuración sin editar archivos JSON manualmente. El editor valida puertos (1–65535), intervalos mayores que cero y campos obligatorios; al agregar o editar un cliente avisa si el archivo de audio no existe en la carpeta configurada.
 
 ## Teclas disponibles y Disparo Global
 
-- Podés configurar cualquier `ConsoleKey` de .NET: `F1`-`F24`, `A`-`Z`, `0`-`9`, `Space`, `Enter`, `Tab`, etc.
+- Podés configurar cualquier `ConsoleKey` de .NET: `F1`-`F24`, `A`-`Z`, `0`-`9`, `Spacebar`, `Enter`, `Tab`, etc.
 - **Disparo Global**: En el cliente, la tecla se registra globalmente en Windows mediante P/Invoke (`RegisterHotKey`). Podés disparar el audio mientras usás cualquier otra aplicación en pantalla completa o con foco (navegadores, juegos, presentaciones), sin necesidad de cambiar a la ventana de la consola.
+- Si `TriggerKey` tiene un nombre inválido (por ejemplo editando el JSON a mano), el cliente no asigna tecla ni cae en F4; quedan registrados los detalles en `listenersound.log`.
 
 ## Segundo Plano y Bandeja del Sistema (Tray)
 
@@ -127,7 +134,14 @@ Tanto en modo **Servidor** como en modo **Cliente**, ListenerSound incluye integ
 
 ## Programación de audios
 
-El servidor permite reproducir audios automáticamente cada cierto intervalo (segundos, minutos u horas). Configurable desde el menú `C`.
+El servidor permite reproducir audios automáticamente cada cierto intervalo (segundos, minutos u horas). Configurable desde el menú `C`. Al iniciar el servidor, cada programación habilitada espera su intervalo antes del primer disparo; desde el editor podés activarlas o desactivarlas y conservar la unidad actual al editarlas.
+
+## Tests
+
+```bash
+dotnet restore ListenerSound.Tests/ListenerSound.Tests.csproj --source https://api.nuget.org/v3/index.json
+dotnet test ListenerSound.Tests/ListenerSound.Tests.csproj --no-restore
+```
 
 ## Licencia
 
