@@ -22,6 +22,7 @@ public class ServerApp
     private string[] _localIps = [];
     private readonly ConcurrentDictionary<string, DateTime> _lastSchedulePlay = [];
     private readonly SemaphoreSlim _audioGate = new(1, 1);
+    private readonly object _configLock = new();
     private WindowsTray? _tray;
 
     public ServerApp(ServerConfig config, string configPath, string settingsPath)
@@ -311,7 +312,14 @@ public class ServerApp
     {
         while (!_cts.IsCancellationRequested)
         {
-            foreach (var s in _config.Schedules.Where(s => s.Enabled))
+            // Snapshot bajo lock: el editor puede modificar _config.Schedules en otro hilo.
+            List<AudioSchedule> enabledSchedules;
+            lock (_configLock)
+            {
+                enabledSchedules = _config.Schedules.Where(s => s.Enabled).ToList();
+            }
+
+            foreach (var s in enabledSchedules)
             {
                 var lastPlay = _lastSchedulePlay.GetValueOrDefault(s.Id, DateTime.MinValue);
                 var interval = ServerConfig.GetScheduleInterval(s);
@@ -334,7 +342,7 @@ public class ServerApp
         if (!File.Exists(fullPath))
         {
             AddLog($"[red]Error[/] '{schedule.Description}': archivo no encontrado [yellow]{fullPath}[/]");
-            schedule.Enabled = false;
+            lock (_configLock) { schedule.Enabled = false; }
             return;
         }
 
@@ -368,7 +376,7 @@ public class ServerApp
         {
             var msg = ex.Message.Split('\n')[0].Trim();
             AddLog($"[red]Error[/] '{schedule.Description}': {msg}");
-            schedule.Enabled = false;
+            lock (_configLock) { schedule.Enabled = false; }
         }
         finally
         {
@@ -687,15 +695,18 @@ private async Task ChangeStartModeAsync()
                 .Title("[bold]Unidad de tiempo[/]")
                 .AddChoices("segundos", "minutos", "horas"));
 
-        _config.Schedules.Add(new AudioSchedule
+        lock (_configLock)
         {
-            Id = id,
-            AudioFile = audioFile,
-            Description = description,
-            IntervalValue = intervalValue,
-            IntervalUnit = intervalUnit,
-            Enabled = true
-        });
+            _config.Schedules.Add(new AudioSchedule
+            {
+                Id = id,
+                AudioFile = audioFile,
+                Description = description,
+                IntervalValue = intervalValue,
+                IntervalUnit = intervalUnit,
+                Enabled = true
+            });
+        }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{id}' agregada[/]");
         await WaitForKeyAsync();
@@ -732,15 +743,18 @@ private async Task ChangeStartModeAsync()
                 .Title("[bold]Unidad de tiempo[/]")
                 .AddChoices("segundos", "minutos", "horas"));
 
-        _config.Schedules[index] = new AudioSchedule
+        lock (_configLock)
         {
-            Id = sched.Id,
-            AudioFile = newAudio,
-            Description = newDesc,
-            IntervalValue = newInterval,
-            IntervalUnit = newUnit,
-            Enabled = sched.Enabled
-        };
+            _config.Schedules[index] = new AudioSchedule
+            {
+                Id = sched.Id,
+                AudioFile = newAudio,
+                Description = newDesc,
+                IntervalValue = newInterval,
+                IntervalUnit = newUnit,
+                Enabled = sched.Enabled
+            };
+        }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{sched.Id}' actualizada[/]");
         await WaitForKeyAsync();
@@ -770,7 +784,7 @@ private async Task ChangeStartModeAsync()
 
         if (AnsiConsole.Confirm($"¿Eliminar programación '{sched.Id}'?"))
         {
-            _config.Schedules.RemoveAt(index);
+            lock (_configLock) { _config.Schedules.RemoveAt(index); }
             _lastSchedulePlay.TryRemove(sched.Id, out _);
             AnsiConsole.MarkupLine($"[red]✓ Programación '{sched.Id}' eliminada[/]");
         }
@@ -779,7 +793,11 @@ private async Task ChangeStartModeAsync()
 
     private async Task SaveConfigAsync()
     {
-        var json = System.Text.Json.JsonSerializer.Serialize(_config, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        string json;
+        lock (_configLock)
+        {
+            json = System.Text.Json.JsonSerializer.Serialize(_config, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
         await File.WriteAllTextAsync(_configPath, json);
         AnsiConsole.MarkupLine("[green]✓ Configuración guardada[/]");
         await Task.Delay(500);
@@ -834,7 +852,13 @@ private async Task ChangeStartModeAsync()
 
     private Panel? BuildSchedulePanel()
     {
-        if (_config.Schedules.Count == 0) return null;
+        List<AudioSchedule> schedules;
+        lock (_configLock)
+        {
+            schedules = [.. _config.Schedules];
+        }
+
+        if (schedules.Count == 0) return null;
 
         var table = new Table()
             .Border(TableBorder.Rounded)
@@ -843,7 +867,7 @@ private async Task ChangeStartModeAsync()
             .AddColumn("Próximo")
             .AddColumn("Estado");
 
-        foreach (var s in _config.Schedules)
+        foreach (var s in schedules)
         {
             var lastPlay = _lastSchedulePlay.GetValueOrDefault(s.Id, DateTime.MinValue);
             var interval = ServerConfig.GetScheduleInterval(s);
