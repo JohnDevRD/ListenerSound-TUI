@@ -183,9 +183,7 @@ public class ClientApp
                             if (Console.KeyAvailable)
                             {
                                 var key = Console.ReadKey(true);
-                                if (key.Key == _triggerKey)
-                                    await SendTriggerAsync();
-                                else if (key.Key == ConsoleKey.Escape)
+                                if (key.Key == ConsoleKey.Escape)
                                     _cts.Cancel();
                                 else if (key.Key == ConsoleKey.C)
                                     break;

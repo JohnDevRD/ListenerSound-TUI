@@ -127,7 +127,8 @@ En el servidor, al agregar o editar un cliente o una programación, **el archivo
 ## Teclas disponibles y Disparo Global
 
 - Podés configurar cualquier `ConsoleKey` de .NET: `F1`-`F24`, `A`-`Z`, `0`-`9`, `Spacebar`, `Enter`, `Tab`, etc.
-- **Disparo Global**: En el cliente, la tecla se registra globalmente en Windows mediante P/Invoke (`RegisterHotKey`). Podés disparar el audio mientras usás cualquier otra aplicación en pantalla completa o con foco (navegadores, juegos, presentaciones), sin necesidad de cambiar a la ventana de la consola.
+- **Disparo Global**: En el cliente, la tecla se registra globalmente en Windows mediante P/Invoke (`RegisterHotKey`). Podés disparar el audio mientras usás cualquier otra aplicación en pantalla completa o con foco (navegadores, juegos, presentaciones), **con la ventana visible, minimizada u oculta en la bandeja**. La tecla no depende del foco ni de que la consola esté a la vista.
+- **Respaldo por sondeo**: además de `RegisterHotKey`, el cliente consulta el estado de la tecla configurada con `GetAsyncKeyState`. Si otra aplicación ya reservó esa tecla (o se trata de `F12`), el disparo sigue funcionando mediante este sondeo mientras ListenerSound esté abierto; si la tecla se libera luego, se vuelve a reservar. Ambas vías se deduplican para no enviar dos disparos por una misma pulsación.
 - Si `TriggerKey` tiene un nombre inválido (por ejemplo editando el JSON a mano), el cliente no asigna tecla ni cae en F4; quedan registrados los detalles en `listenersound.log`.
 
 ## Segundo Plano y Bandeja del Sistema (Tray)

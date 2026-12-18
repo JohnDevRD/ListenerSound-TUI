@@ -25,15 +25,21 @@ public sealed class WindowsTray : IDisposable
 
     private readonly string? _relaunchMode;
     private readonly bool _startHidden;
+    private readonly object _hotkeyLock = new();
+    private readonly object _pollLock = new();
     private IntPtr _hwnd;
     private IntPtr _hIcon;
     private Thread? _pumpThread;
     private Thread? _showSignalThread;
+    private Thread? _pollThread;
     private EventWaitHandle? _showEvent;
+    private CancellationTokenSource? _pollCts;
     private volatile bool _hidden;
     private bool _hotkeyActive;
     private volatile bool _disposed;
     private uint _pendingVk;
+    private long _lastHotkeyTick;
+    private long _lastHotkeyRetryTick;
 
     public bool IsConsoleVisible => !_hidden;
 
@@ -87,30 +93,33 @@ public sealed class WindowsTray : IDisposable
         }
     }
 
-    // Re-registra la tecla global cuando el usuario cambia la tecla de disparo.
+    // Cambia la tecla global. RegisterHotKey puede fallar si otra app ya ocupa la
+    // tecla (o para F12); en ese caso el sondeo de GetAsyncKeyState sigue
+    // detectando la tecla aun con la ventana minimizada/oculta.
     public void SetHotkey(string? triggerKey)
     {
         if (_disposed) return;
         try
         {
             var vk = VkFromKey(triggerKey);
-            _pendingVk = vk;
-            if (!string.IsNullOrWhiteSpace(triggerKey) && vk == 0)
-                LogFile.Append($"Tecla de disparo no reconocida: '{triggerKey}'. No se registrará hotkey global.");
-            if (_hwnd != IntPtr.Zero)
+            lock (_hotkeyLock)
             {
-                UnregisterHotKey(_hwnd, HotkeyId);
-                if (vk != 0)
+                _pendingVk = vk;
+                _hotkeyActive = false;
+                if (_hwnd != IntPtr.Zero)
                 {
-                    _hotkeyActive = RegisterHotKey(_hwnd, HotkeyId, 0, vk);
-                    if (!_hotkeyActive)
-                        LogFile.Append("No se pudo registrar la tecla global (posible conflicto). Se usa solo en consola.");
-                }
-                else
-                {
-                    _hotkeyActive = false;
+                    UnregisterHotKey(_hwnd, HotkeyId);
+                    if (vk != 0)
+                    {
+                        _hotkeyActive = RegisterHotKey(_hwnd, HotkeyId, 0, vk);
+                        if (!_hotkeyActive)
+                            LogFile.Append("No se pudo reservar la tecla global (posible conflicto con otra aplicación). Se detectará igualmente mientras el programa esté abierto.");
+                    }
                 }
             }
+            if (!string.IsNullOrWhiteSpace(triggerKey) && vk == 0)
+                LogFile.Append($"Tecla de disparo no reconocida: '{triggerKey}'. No se registrará hotkey global.");
+            StartPolling(vk);
         }
         catch { _hotkeyActive = false; }
     }
@@ -131,13 +140,16 @@ public sealed class WindowsTray : IDisposable
         _hwnd = CreateWindowEx(0, className, "ListenerSound", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
         if (_hwnd == IntPtr.Zero) return;
 
-        // Registrar hotkey si hay tecla asignada
+        // Registrar hotkey si hay tecla asignada. Independientemente del resultado
+        // de RegisterHotKey se inicia el sondeo de respaldo: así la tecla dispara
+        // también cuando la ventana está minimizada/oculta o la tecla está ocupada.
         if (_pendingVk != 0)
         {
             if (_startHidden)
                 ActivateHotkeyWithRetry(_pendingVk);
             else
                 ActivateHotkey(_pendingVk);
+            StartPolling(_pendingVk);
         }
 
         _hIcon = LoadAppIcon();
@@ -185,10 +197,13 @@ public sealed class WindowsTray : IDisposable
 
     private void ActivateHotkey(uint vk)
     {
-        if (_hwnd == IntPtr.Zero) return;
-        _hotkeyActive = RegisterHotKey(_hwnd, HotkeyId, 0, vk);
-        if (!_hotkeyActive)
-            LogFile.Append("Tecla global no registrada (conflicto). Se usa solo en consola.");
+        lock (_hotkeyLock)
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            _hotkeyActive = RegisterHotKey(_hwnd, HotkeyId, 0, vk);
+            if (!_hotkeyActive)
+                LogFile.Append("No se pudo reservar la tecla global (posible conflicto con otra aplicación). Se detectará igualmente mientras el programa esté abierto.");
+        }
     }
 
     private void ActivateHotkeyWithRetry(uint vk)
@@ -198,17 +213,127 @@ public sealed class WindowsTray : IDisposable
         // unos milisegundos mientras termina; reintentar brevemente.
         for (var attempt = 0; attempt < 10 && !_disposed; attempt++)
         {
-            if (RegisterHotKey(_hwnd, HotkeyId, 0, vk))
+            lock (_hotkeyLock)
             {
-                _hotkeyActive = true;
-                return;
+                if (RegisterHotKey(_hwnd, HotkeyId, 0, vk))
+                {
+                    _hotkeyActive = true;
+                    return;
+                }
             }
             Thread.Sleep(100);
         }
         _hotkeyActive = false;
-        LogFile.Append("Tecla global no registrada (conflicto). Se usa solo en consola.");
+        LogFile.Append("No se pudo reservar la tecla global (posible conflicto con otra aplicación). Se detectará igualmente mientras el programa esté abierto.");
     }
-private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+
+    // Sondeo de respaldo con GetAsyncKeyState: detecta la tecla configurada aunque
+    // RegisterHotKey no esté disponible o la ventana esté oculta en la bandeja.
+    private void StartPolling(uint vk)
+    {
+        lock (_pollLock)
+        {
+            StopPollingCore();
+            if (_disposed || vk == 0) return;
+
+            var cts = new CancellationTokenSource();
+            _pollCts = cts;
+            _pollThread = new Thread(() => PollKeyLoop(vk, cts.Token))
+            {
+                IsBackground = true,
+                Name = "ListenerSound-HotkeyPoll"
+            };
+            _pollThread.Start();
+        }
+    }
+
+    private void StopPolling()
+    {
+        lock (_pollLock)
+        {
+            StopPollingCore();
+        }
+    }
+
+    private void StopPollingCore()
+    {
+        try { _pollCts?.Cancel(); } catch { }
+        var thread = _pollThread;
+        if (thread != null && thread != Thread.CurrentThread)
+        {
+            try { thread.Join(300); } catch { }
+        }
+        try { _pollCts?.Dispose(); } catch { }
+        _pollCts = null;
+        _pollThread = null;
+    }
+
+    private void PollKeyLoop(uint vk, CancellationToken token)
+    {
+        try
+        {
+            var wasDown = IsKeyDown(vk);
+            while (!_disposed && !token.IsCancellationRequested)
+            {
+                Thread.Sleep(15);
+                if (_disposed || token.IsCancellationRequested) break;
+
+                var down = IsKeyDown(vk);
+                if (down && !wasDown)
+                    TriggerHotkey();
+                wasDown = down;
+            }
+        }
+        catch { }
+    }
+
+    private static bool IsKeyDown(uint vk) => (GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    // WM_HOTKEY y el sondeo pueden coincidir en la misma pulsación: se atiende
+    // solo el primero dentro de una ventana breve para no duplicar disparos.
+    private void TriggerHotkey()
+    {
+        var now = Environment.TickCount64;
+        var last = Volatile.Read(ref _lastHotkeyTick);
+        if (last != 0 && now - last < 200) return;
+        if (Interlocked.CompareExchange(ref _lastHotkeyTick, now, last) != last) return;
+        try { HotkeyPressed?.Invoke(); } catch { }
+    }
+
+    // Reintenta reservar la tecla si al inicio estaba ocupada por otra app.
+    private void RetryHotkeyRegistration()
+    {
+        if (!_hotkeyActive && _pendingVk != 0 && _hwnd != IntPtr.Zero)
+        {
+            var now = Environment.TickCount64;
+            var lastRetry = Interlocked.Read(ref _lastHotkeyRetryTick);
+            if (lastRetry == 0 || now - lastRetry >= 3000)
+            {
+                Interlocked.Exchange(ref _lastHotkeyRetryTick, now);
+                var registered = false;
+                lock (_hotkeyLock)
+                {
+                    if (!_hotkeyActive && _pendingVk != 0 && _hwnd != IntPtr.Zero)
+                    {
+                        registered = _hotkeyActive = RegisterHotKey(_hwnd, HotkeyId, 0, _pendingVk);
+                    }
+                }
+                if (registered)
+                    LogFile.Append("Tecla global reservada correctamente (RegisterHotKey).");
+            }
+        }
+    }
+
+    private void OnTimer()
+    {
+        if (_disposed) return;
+        RetryHotkeyRegistration();
+        var cw = GetConsoleWindow();
+        if (IsIconic(cw) && !_hidden)
+            HideToTray();
+    }
+
+    private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         var t = _active;
         if (msg == ShowMsg)
@@ -218,7 +343,7 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
         }
         if (msg == 0x0312) // WM_HOTKEY
         {
-            t?.HotkeyPressed?.Invoke();
+            t?.TriggerHotkey();
             return IntPtr.Zero;
         }
         if (msg == 0x0113) // WM_TIMER
@@ -248,14 +373,6 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
             return IntPtr.Zero;
         }
         return DefWindowProc(hWnd, msg, wParam, lParam);
-    }
-
-    private void OnTimer()
-    {
-        if (_disposed) return;
-        var cw = GetConsoleWindow();
-        if (IsIconic(cw) && !_hidden)
-            HideToTray();
     }
 
     public void Show() => ShowConsole();
@@ -343,6 +460,7 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
 
     private void Cleanup()
     {
+        StopPolling();
         if (_hwnd != IntPtr.Zero)
         {
             var nid = new NOTIFYICONDATA
@@ -463,6 +581,7 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
     {
         if (_disposed) return;
         _disposed = true;
+        StopPolling();
         try { if (_pumpThread != null) PostMessage(_hwnd, ShutdownMsg, IntPtr.Zero, IntPtr.Zero); } catch { }
         try { _pumpThread?.Join(1500); } catch { }
         try { if (_ctrlHandler != null) SetConsoleCtrlHandler(_ctrlHandler, false); } catch { }
@@ -501,6 +620,9 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
 
     [DllImport("user32.dll")]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
