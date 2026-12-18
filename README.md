@@ -57,6 +57,8 @@ ListenerSound server
 ListenerSound client
 ```
 
+Con el modo ya guardado, hacer doble clic en `ListenerSound.exe` (sin argumentos) inicia **directamente en segundo plano**, sin mostrar la ventana de consola: el programa queda en la bandeja del sistema y la ventana se abre al hacer doble clic en el ícono (o clic derecho → *Abrir ListenerSound*). Si volvés a ejecutar el `.exe` mientras ya está abierto, solo se muestra la instancia existente (una por modo). La primera vez, sin `app-settings.json`, se muestra el menú para elegir Servidor/Cliente. Pasar `server` o `client` como argumento abre la ventana visible.
+
 ## Configuración
 
 ### Servidor (`server-config.json`)
@@ -128,7 +130,9 @@ Presioná **C** dentro de la TUI (tanto en servidor como cliente) para abrir un 
 
 Tanto en modo **Servidor** como en modo **Cliente**, ListenerSound incluye integración nativa con la bandeja del sistema de Windows:
 
-- **Segundo plano**: Al minimizar la consola o hacer clic en el botón de cerrar (`X`), la ventana se oculta a la bandeja del sistema y continúa ejecutándose (el servidor sigue escuchando conexiones y el cliente sigue atento a los disparos).
+- **Inicio en segundo plano**: una vez guardado el modo, al ejecutar el `.exe` sin argumentos (doble clic o acceso directo en la carpeta de inicio de Windows) no se abre ninguna ventana: queda solo el ícono en la bandeja y la app funcionando. La ventana aparece recién cuando el usuario hace doble clic en el ícono o elige *Abrir ListenerSound*.
+- **Instancia única**: si ya hay una instancia de ese modo en ejecución, volver a ejecutar el `.exe` no crea otra: le pide a la existente que muestre su ventana.
+- **Segundo plano**: Al minimizar la consola o hacer clic en el botón de cerrar (`X`), la ventana se oculta a la bandeja del sistema y continúa ejecutándose (el servidor sigue escuchando conexiones y el cliente sigue atento a los disparos). Windows no permite cancelar el cierre de una consola, así que al cerrar con `X` la app se relanza automáticamente en segundo plano (las conexiones se restablecen solas en unos segundos).
 - **Restaurar ventana**: Hacé doble clic en el ícono de ListenerSound en la bandeja o clic derecho → *Abrir ListenerSound*.
 - **Cierre definitivo**: Presioná `ESC` dentro de la aplicación o usá clic derecho en el ícono de la bandeja → *Salir*.
 

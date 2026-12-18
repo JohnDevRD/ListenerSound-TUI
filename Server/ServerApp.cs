@@ -14,6 +14,7 @@ public class ServerApp
     private readonly ServerConfig _config;
     private readonly string _configPath;
     private readonly string _settingsPath;
+    private readonly bool _startHidden;
     private volatile TcpListener? _listener;
     private CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, ClientState> _clients = [];
@@ -25,23 +26,38 @@ public class ServerApp
     private readonly object _configLock = new();
     private WindowsTray? _tray;
 
-    public ServerApp(ServerConfig config, string configPath, string settingsPath)
+    public ServerApp(ServerConfig config, string configPath, string settingsPath, bool startHidden = false)
     {
         _config = config;
         _configPath = configPath;
         _settingsPath = settingsPath;
+        _startHidden = startHidden;
     }
 
     public async Task RunAsync()
     {
-        _tray = new WindowsTray();
+        _tray = new WindowsTray(relaunchMode: "server", startHidden: _startHidden);
         _tray.ExitRequested += () => _cts.Cancel();
         _tray.Start();
 
         _localIps = GetLocalIPv4Addresses();
 
-        _listener = new TcpListener(IPAddress.Any, _config.Port);
-        _listener.Start();
+        // Al relanzarse en segundo plano el proceso anterior todavía puede estar
+        // terminándose y reteniendo el puerto: reintentar el bind brevemente.
+        var bindDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            try
+            {
+                _listener = new TcpListener(IPAddress.Any, _config.Port);
+                _listener.Start();
+                break;
+            }
+            catch (SocketException) when (_startHidden && DateTime.UtcNow < bindDeadline)
+            {
+                await Task.Delay(200);
+            }
+        }
 
         var ipList = string.Join(", ", _localIps.Select(ip => $"[cyan]{ip}[/]"));
         AddLog($"[cyan]Servidor iniciado[/] en puerto [yellow]{_config.Port}[/]");

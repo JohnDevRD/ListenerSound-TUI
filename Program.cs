@@ -4,17 +4,27 @@ using ListenerSound.Server;
 using ListenerSound.Client;
 using ListenerSound.Common;
 
+var isRelaunch = args.Any(a => a.Equals("--relaunch", StringComparison.OrdinalIgnoreCase));
+var startHidden = args.Any(a => a.Equals("--background", StringComparison.OrdinalIgnoreCase));
+
+string? savedMode = null;
+if (args.Length == 0)
+{
+    savedMode = AppSettings.GetMode(GetSettingsPath());
+    if (savedMode == "server" || savedMode == "client")
+        startHidden = true; // doble clic / inicio automático: arrancar directo en segundo plano
+}
+
+if (startHidden) WindowsTray.HideConsoleWindow();
 Console.Title = "ListenerSound";
 
 string? mode;
 
 if (args.Length == 0)
 {
-    var savedMode = AppSettings.GetMode(GetSettingsPath());
-
     if (savedMode == "server" || savedMode == "client")
     {
-        // Modo ya guardado desde una ejecución anterior: arrancar directo sin preguntar.
+        // Modo ya guardado desde una ejecución anterior: arrancar en segundo plano sin preguntar.
         mode = savedMode;
     }
     else
@@ -45,6 +55,11 @@ else
     mode = args[0].ToLowerInvariant();
 }
 
+// Una sola instancia por modo. Si ya hay una ejecutándose, se le pide que
+// muestre su ventana en lugar de iniciar un proceso duplicado.
+using var instanceMutex = mode is "server" or "client" ? AcquireInstance(mode, isRelaunch) : null;
+if (mode is "server" or "client" && instanceMutex == null) return;
+
 if (mode == "server")
 {
     var configPath = EnsureServerConfig();
@@ -52,7 +67,7 @@ if (mode == "server")
     try
     {
         var config = ConfigLoader.LoadServerConfig(configPath);
-        var server = new ServerApp(config, configPath, settingsPath);
+        var server = new ServerApp(config, configPath, settingsPath, startHidden);
         await server.RunAsync();
     }
     catch (Exception ex)
@@ -67,7 +82,7 @@ else if (mode == "client")
     try
     {
         var config = ConfigLoader.LoadClientConfig(configPath);
-        var client = new ClientApp(config, configPath, settingsPath);
+        var client = new ClientApp(config, configPath, settingsPath, startHidden);
         await client.RunAsync();
     }
     catch (Exception ex)
@@ -98,6 +113,57 @@ static string GetSettingsPath()
     }
 
     return exePath;
+}
+
+// Garantiza una única instancia por modo y avisa a la existente que muestre su ventana.
+// En un relanzamiento por cierre de consola (--relaunch), el proceso anterior todavía
+// puede retener el mutex unos milisegundos mientras termina: se espera brevemente.
+static Mutex? AcquireInstance(string mode, bool isRelaunch)
+{
+    var mutex = new Mutex(false, $@"Local\ListenerSound_{mode}");
+    try
+    {
+        bool acquired;
+        if (isRelaunch)
+        {
+            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
+            catch (AbandonedMutexException) { acquired = true; }
+        }
+        else
+        {
+            try { acquired = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+
+            if (!acquired && OperatingSystem.IsWindows())
+            {
+                for (var attempt = 0; attempt < 20; attempt++)
+                {
+                    try
+                    {
+                        using var showEvent = EventWaitHandle.OpenExisting($@"Local\ListenerSound_Show_{mode}");
+                        showEvent.Set();
+                        break;
+                    }
+                    catch
+                    {
+                        Thread.Sleep(50);
+                    }
+                }
+            }
+        }
+
+        if (!acquired)
+        {
+            mutex.Dispose();
+            return null;
+        }
+        return mutex;
+    }
+    catch
+    {
+        mutex.Dispose();
+        throw;
+    }
 }
 
 // Busca el archivo de configuración primero junto al ejecutable (carpeta del exe)

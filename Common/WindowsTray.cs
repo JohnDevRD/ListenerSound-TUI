@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace ListenerSound.Common;
 
@@ -11,15 +12,24 @@ public sealed class WindowsTray : IDisposable
     private const int TrayIconId = 1;
     private const uint TrayMsg = 0x8000 + 1; // WM_APP + 1
     private const uint ShutdownMsg = 0x8000 + 2;
+    private const uint ShowMsg = 0x8000 + 3;
     private const uint TimerId = 1;
+    private const uint CreateNewConsole = 0x00000010;
+    private const uint StartfUseShowWindow = 0x00000001;
+    private const short SwHide = 0;
 
     private static WndProcDelegate? _wndProcDelegate;
     private static ConsoleCtrlHandlerDelegate? _ctrlHandler;
     private static WindowsTray? _active;
+    private static int _relaunching;
 
+    private readonly string? _relaunchMode;
+    private readonly bool _startHidden;
     private IntPtr _hwnd;
     private IntPtr _hIcon;
     private Thread? _pumpThread;
+    private Thread? _showSignalThread;
+    private EventWaitHandle? _showEvent;
     private volatile bool _hidden;
     private bool _hotkeyActive;
     private volatile bool _disposed;
@@ -27,8 +37,11 @@ public sealed class WindowsTray : IDisposable
 
     public bool IsConsoleVisible => !_hidden;
 
-    public WindowsTray(string? triggerKey = null)
+    public WindowsTray(string? triggerKey = null, string? relaunchMode = null, bool startHidden = false)
     {
+        _relaunchMode = relaunchMode;
+        _startHidden = startHidden;
+        _hidden = startHidden;
         _pendingVk = VkFromKey(triggerKey);
         _hotkeyActive = _pendingVk != 0;
         if (!string.IsNullOrWhiteSpace(triggerKey) && _pendingVk == 0)
@@ -36,6 +49,21 @@ public sealed class WindowsTray : IDisposable
         _wndProcDelegate ??= WndProc;
         _ctrlHandler ??= CtrlHandler;
         _active = this;
+        if (!string.IsNullOrEmpty(relaunchMode))
+        {
+            try
+            {
+                _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\ListenerSound_Show_{relaunchMode}");
+            }
+            catch { }
+        }
+    }
+
+    public static void HideConsoleWindow()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var cw = GetConsoleWindow();
+        if (cw != IntPtr.Zero) ShowWindow(cw, SwHide);
     }
 
     public void Start()
@@ -106,12 +134,31 @@ public sealed class WindowsTray : IDisposable
         // Registrar hotkey si hay tecla asignada
         if (_pendingVk != 0)
         {
-            ActivateHotkey(_pendingVk);
+            if (_startHidden)
+                ActivateHotkeyWithRetry(_pendingVk);
+            else
+                ActivateHotkey(_pendingVk);
         }
 
         _hIcon = LoadAppIcon();
         AddTrayIcon();
+        if (_startHidden)
+        {
+            var cw = GetConsoleWindow();
+            if (cw != IntPtr.Zero) ShowWindow(cw, SwHide);
+            ShowBalloon("ListenerSound sigue en segundo plano", "Doble clic en este icono para volver.");
+        }
         SetTimer(_hwnd, new IntPtr(TimerId), 500, IntPtr.Zero);
+
+        if (_showEvent != null)
+        {
+            _showSignalThread = new Thread(ShowSignalLoop)
+            {
+                IsBackground = true,
+                Name = "ListenerSound-ShowSignal"
+            };
+            _showSignalThread.Start();
+        }
 
         while (!_disposed)
         {
@@ -123,6 +170,19 @@ public sealed class WindowsTray : IDisposable
         Cleanup();
     }
 
+    private void ShowSignalLoop()
+    {
+        while (!_disposed)
+        {
+            bool signaled;
+            try { signaled = _showEvent!.WaitOne(200); }
+            catch { return; }
+            if (!signaled) continue;
+            var hwnd = _hwnd;
+            if (hwnd != IntPtr.Zero) PostMessage(hwnd, ShowMsg, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
     private void ActivateHotkey(uint vk)
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -130,9 +190,32 @@ public sealed class WindowsTray : IDisposable
         if (!_hotkeyActive)
             LogFile.Append("Tecla global no registrada (conflicto). Se usa solo en consola.");
     }
+
+    private void ActivateHotkeyWithRetry(uint vk)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        // Al relanzarse en segundo plano el proceso anterior puede retener la tecla
+        // unos milisegundos mientras termina; reintentar brevemente.
+        for (var attempt = 0; attempt < 10 && !_disposed; attempt++)
+        {
+            if (RegisterHotKey(_hwnd, HotkeyId, 0, vk))
+            {
+                _hotkeyActive = true;
+                return;
+            }
+            Thread.Sleep(100);
+        }
+        _hotkeyActive = false;
+        LogFile.Append("Tecla global no registrada (conflicto). Se usa solo en consola.");
+    }
 private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         var t = _active;
+        if (msg == ShowMsg)
+        {
+            t?.ShowConsole();
+            return IntPtr.Zero;
+        }
         if (msg == 0x0312) // WM_HOTKEY
         {
             t?.HotkeyPressed?.Invoke();
@@ -186,9 +269,17 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
 
     private void ShowConsole()
     {
-        if (!_hidden) return;
-        _hidden = false;
         var cw = GetConsoleWindow();
+        if (!_hidden)
+        {
+            if (cw != IntPtr.Zero)
+            {
+                if (IsIconic(cw)) ShowWindow(cw, 9 /*SW_RESTORE*/);
+                SetForegroundWindow(cw);
+            }
+            return;
+        }
+        _hidden = false;
         ShowWindow(cw, 9 /*SW_RESTORE*/);
         SetForegroundWindow(cw);
     }
@@ -270,13 +361,62 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
 
     private static bool CtrlHandler(uint ctrlType)
     {
-        // CTRL_CLOSE_EVENT (2): interceptar el botón X para que no mate el proceso.
+        // CTRL_CLOSE_EVENT (2): el sistema termina el proceso cuando el handler
+        // retorna, aunque devuelva TRUE. No se puede cancelar el cierre de la
+        // ventana de consola; se relanza una instancia oculta en segundo plano
+        // para que el servidor/cliente siga funcionando en la bandeja.
         if (ctrlType == 2)
         {
-            _active?.HideToTray();
-            return true; // evita la terminación
+            _active?.RelaunchInBackground();
+            return true;
         }
         return false;
+    }
+
+    private void RelaunchInBackground()
+    {
+        if (string.IsNullOrEmpty(_relaunchMode)) return;
+        if (Interlocked.Exchange(ref _relaunching, 1) != 0) return;
+        try
+        {
+            if (!TryLaunchHidden(_relaunchMode))
+                LogFile.Append("No se pudo relanzar ListenerSound en segundo plano.");
+        }
+        catch (Exception ex)
+        {
+            LogFile.Append($"Error relanzando en segundo plano: {ex.Message}");
+        }
+    }
+
+    private static bool TryLaunchHidden(string mode)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe)) return false;
+
+        var commandLine = new StringBuilder();
+        commandLine.Append('"').Append(exe).Append('"');
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawArgs = Environment.GetCommandLineArgs();
+            if (rawArgs.Length > 0)
+                commandLine.Append(" \"").Append(Path.GetFullPath(rawArgs[0])).Append('"');
+        }
+        commandLine.Append(' ').Append(mode).Append(" --background --relaunch");
+
+        var si = new STARTUPINFO
+        {
+            cb = Marshal.SizeOf<STARTUPINFO>(),
+            dwFlags = StartfUseShowWindow,
+            wShowWindow = SwHide
+        };
+
+        if (!CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, false,
+                CreateNewConsole, IntPtr.Zero, Environment.CurrentDirectory, ref si, out var pi))
+            return false;
+
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        return true;
     }
 
     private static uint VkFromKey(string? keyName)
@@ -326,6 +466,9 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
         try { if (_pumpThread != null) PostMessage(_hwnd, ShutdownMsg, IntPtr.Zero, IntPtr.Zero); } catch { }
         try { _pumpThread?.Join(1500); } catch { }
         try { if (_ctrlHandler != null) SetConsoleCtrlHandler(_ctrlHandler, false); } catch { }
+        try { _showEvent?.Set(); } catch { }
+        try { _showSignalThread?.Join(500); } catch { }
+        try { _showEvent?.Dispose(); } catch { }
         if (_active == this) _active = null;
     }
 // ---------- P/Invoke ----------
@@ -412,6 +555,47 @@ private static IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lPara
 
     [DllImport("kernel32.dll")]
     private static extern bool SetConsoleCtrlHandler(ConsoleCtrlHandlerDelegate handler, bool add);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessW(string? lpApplicationName, StringBuilder lpCommandLine,
+        IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles,
+        uint dwCreationFlags, IntPtr lpEnvironment, string? lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public uint dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WNDCLASS

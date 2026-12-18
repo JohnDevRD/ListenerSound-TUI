@@ -10,6 +10,7 @@ public class ClientApp
     private readonly ClientConfig _config;
     private readonly string _configPath;
     private readonly string _settingsPath;
+    private readonly bool _startHidden;
     private ConsoleKey? _triggerKey;
     private TcpClient? _tcpClient;
     private StreamWriter? _writer;
@@ -22,11 +23,12 @@ public class ClientApp
     private WindowsTray? _tray;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
 
-    public ClientApp(ClientConfig config, string configPath, string settingsPath)
+    public ClientApp(ClientConfig config, string configPath, string settingsPath, bool startHidden = false)
     {
         _config = config;
         _configPath = configPath;
         _settingsPath = settingsPath;
+        _startHidden = startHidden;
         if (Enum.TryParse<ConsoleKey>(config.TriggerKey, true, out var key))
         {
             _triggerKey = key;
@@ -41,7 +43,7 @@ public class ClientApp
     public async Task RunAsync()
     {
         // Icono en bandeja + tecla global que dispara desde cualquier app.
-        _tray = new WindowsTray(_config.TriggerKey);
+        _tray = new WindowsTray(_config.TriggerKey, relaunchMode: "client", startHidden: _startHidden);
         _tray.HotkeyPressed += () => _ = SendTriggerAsync();
         _tray.ExitRequested += () => _cts.Cancel();
         _tray.Start();
