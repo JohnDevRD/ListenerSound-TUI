@@ -57,7 +57,7 @@ if (mode == "server")
     }
     catch (Exception ex)
     {
-        AnsiConsole.MarkupLine($"[red]Error:[/] {ex.Message}");
+        AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
     }
 }
 else if (mode == "client")
@@ -72,12 +72,12 @@ else if (mode == "client")
     }
     catch (Exception ex)
     {
-        AnsiConsole.MarkupLine($"[red]Error:[/] {ex.Message}");
+        AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
     }
 }
 else
 {
-    AnsiConsole.MarkupLine($"[red]Error:[/] Modo desconocido '[yellow]{mode}[/]'. Use [cyan]server[/] o [cyan]client[/].");
+    AnsiConsole.MarkupLine($"[red]Error:[/] Modo desconocido '[yellow]{Markup.Escape(mode)}[/]'. Use [cyan]server[/] o [cyan]client[/].");
 }
 
 // Ruta del archivo de ajustes de la aplicación. Se fija SIEMPRE en la carpeta del

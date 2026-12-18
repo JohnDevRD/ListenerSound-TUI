@@ -181,7 +181,7 @@ public class ServerApp
 
             try
             {
-                AddLog($"Cliente '[yellow]{clientId}[/]' conectado desde [cyan]{ip}[/]");
+                AddLog($"Cliente '[yellow]{Markup.Escape(clientId)}[/]' conectado desde [cyan]{ip}[/]");
                 await writer.WriteLineAsync($"{Protocol.OkPrefix}:{Path.GetFileName(mapping.AudioFile)}");
 
                 while (!_cts.IsCancellationRequested)
@@ -209,7 +209,7 @@ public class ServerApp
             {
                 // Solo remover si este handler sigue siendo dueño del estado del cliente.
                 if (((ICollection<KeyValuePair<string, ClientState>>)_clients).Remove(new(clientId, state)))
-                    AddLog($"Cliente '[yellow]{clientId}[/]' [red]desconectado[/]");
+                    AddLog($"Cliente '[yellow]{Markup.Escape(clientId)}[/]' [red]desconectado[/]");
             }
         }
     }
@@ -234,7 +234,7 @@ public class ServerApp
         }
         catch (Exception ex)
         {
-            AddLog($"[red]Error[/] reiniciando servidor en puerto {_config.Port}: {ex.Message}");
+            AddLog($"[red]Error[/] reiniciando servidor en puerto {_config.Port}: {Markup.Escape(ex.Message)}");
         }
     }
 
@@ -262,7 +262,7 @@ public class ServerApp
         {
             if (!File.Exists(fullPath))
             {
-                AddLog($"[red]Error[/]: archivo no encontrado [yellow]{fullPath}[/]");
+                AddLog($"[red]Error[/]: archivo no encontrado [yellow]{Markup.Escape(fullPath)}[/]");
                 try
                 {
                     await writer.WriteLineAsync($"{Protocol.ErrorPrefix}:Archivo de audio no encontrado");
@@ -276,7 +276,7 @@ public class ServerApp
                 state.Status = "[yellow]▶ Reproduciendo[/]";
             }
 
-            AddLog($"'{clientId}' [yellow]▶[/] [cyan]{audioName}[/]");
+            AddLog($"'{Markup.Escape(clientId)}' [yellow]▶[/] [cyan]{Markup.Escape(audioName)}[/]");
             await writer.WriteLineAsync(Protocol.OkPrefix);
 
             // Silencia/reduce las demás aplicaciones de Windows mientras se reproduce el audio
@@ -295,7 +295,7 @@ public class ServerApp
         }
         catch (Exception ex)
         {
-            AddLog($"[red]Error[/] reproduciendo '{audioName}': {ex.Message}");
+            AddLog($"[red]Error[/] reproduciendo '{Markup.Escape(audioName)}': {Markup.Escape(ex.Message)}");
         }
         finally
         {
@@ -341,7 +341,7 @@ public class ServerApp
 
         if (!File.Exists(fullPath))
         {
-            AddLog($"[red]Error[/] '{schedule.Description}': archivo no encontrado [yellow]{fullPath}[/]");
+            AddLog($"[red]Error[/] '{Markup.Escape(schedule.Description)}': archivo no encontrado [yellow]{Markup.Escape(fullPath)}[/]");
             lock (_configLock) { schedule.Enabled = false; }
             return;
         }
@@ -357,7 +357,7 @@ public class ServerApp
 
         try
         {
-            AddLog($"⏰ [cyan]{schedule.Description}[/]");
+            AddLog($"⏰ [cyan]{Markup.Escape(schedule.Description)}[/]");
 
             using (SystemAudioDucker.DuckOtherApplications())
             {
@@ -375,7 +375,7 @@ public class ServerApp
         catch (Exception ex)
         {
             var msg = ex.Message.Split('\n')[0].Trim();
-            AddLog($"[red]Error[/] '{schedule.Description}': {msg}");
+            AddLog($"[red]Error[/] '{Markup.Escape(schedule.Description)}': {Markup.Escape(msg)}");
             lock (_configLock) { schedule.Enabled = false; }
         }
         finally
@@ -515,7 +515,7 @@ public class ServerApp
             return;
         }
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {_config.AudioFolder})";
+        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {Markup.Escape(_config.AudioFolder)})";
         var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/] (opcional):", "");
 
@@ -526,7 +526,7 @@ public class ServerApp
             Description = description
         });
 
-        AnsiConsole.MarkupLine($"[green]✓ Cliente '{id}' agregado[/]");
+        AnsiConsole.MarkupLine($"[green]✓ Cliente '{Markup.Escape(id)}' agregado[/]");
         await WaitForKeyAsync();
     }
 
@@ -539,7 +539,7 @@ public class ServerApp
             return;
         }
 
-        var ids = _config.Clients.Select(c => $"{c.Id} — {c.Description} ({Path.GetFileName(c.AudioFile)})").ToList();
+        var ids = _config.Clients.Select(c => Markup.Escape($"{c.Id} — {c.Description} ({Path.GetFileName(c.AudioFile)})")).ToList();
         ids.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -552,12 +552,12 @@ public class ServerApp
         var index = ids.IndexOf(selected);
         var client = _config.Clients[index];
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {_config.AudioFolder}";
-        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({client.AudioFile}):", client.AudioFile);
-        var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({client.Description}):", client.Description);
+        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {Markup.Escape(_config.AudioFolder)}";
+        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({Markup.Escape(client.AudioFile)}):", client.AudioFile);
+        var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(client.Description)}):", client.Description);
 
         _config.Clients[index] = client with { AudioFile = newAudio, Description = newDesc };
-        AnsiConsole.MarkupLine($"[green]✓ Cliente '{client.Id}' actualizado[/]");
+        AnsiConsole.MarkupLine($"[green]✓ Cliente '{Markup.Escape(client.Id)}' actualizado[/]");
         await WaitForKeyAsync();
     }
 
@@ -570,7 +570,7 @@ public class ServerApp
             return;
         }
 
-        var ids = _config.Clients.Select(c => $"{c.Id} — {c.Description}").ToList();
+        var ids = _config.Clients.Select(c => Markup.Escape($"{c.Id} — {c.Description}")).ToList();
         ids.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -583,20 +583,20 @@ public class ServerApp
         var index = ids.IndexOf(selected);
         var client = _config.Clients[index];
 
-        if (AnsiConsole.Confirm($"¿Eliminar cliente '{client.Id}'?"))
+        if (AnsiConsole.Confirm($"¿Eliminar cliente '{Markup.Escape(client.Id)}'?"))
         {
             _config.Clients.RemoveAt(index);
-            AnsiConsole.MarkupLine($"[red]✓ Cliente '{client.Id}' eliminado[/]");
+            AnsiConsole.MarkupLine($"[red]✓ Cliente '{Markup.Escape(client.Id)}' eliminado[/]");
         }
         await WaitForKeyAsync();
     }
 
     private async Task ChangeAudioFolderAsync()
     {
-        var current = _config.AudioFolder ?? "(sin carpeta base)";
+        var current = string.IsNullOrEmpty(_config.AudioFolder) ? "(sin carpeta base)" : Markup.Escape(_config.AudioFolder);
         var folder = AnsiConsole.Ask<string>($"[bold]Ruta de la carpeta de audios[/] ({current}):", _config.AudioFolder ?? "");
         _config.AudioFolder = string.IsNullOrWhiteSpace(folder) ? null : folder;
-        AnsiConsole.MarkupLine($"[green]✓ Carpeta de audios cambiada a '{_config.AudioFolder ?? "(sin carpeta)"}'[/]");
+        AnsiConsole.MarkupLine($"[green]✓ Carpeta de audios cambiada a '{Markup.Escape(_config.AudioFolder ?? "(sin carpeta)")}'[/]");
         await WaitForKeyAsync();
     }
 
@@ -686,7 +686,7 @@ private async Task ChangeStartModeAsync()
             return;
         }
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {_config.AudioFolder})";
+        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {Markup.Escape(_config.AudioFolder)})";
         var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/]:");
         var intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
@@ -708,7 +708,7 @@ private async Task ChangeStartModeAsync()
             });
         }
 
-        AnsiConsole.MarkupLine($"[green]✓ Programación '{id}' agregada[/]");
+        AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(id)}' agregada[/]");
         await WaitForKeyAsync();
     }
 
@@ -721,7 +721,7 @@ private async Task ChangeStartModeAsync()
             return;
         }
 
-        var list = _config.Schedules.Select(s => $"{s.Id} — {s.Description} (cada {s.IntervalValue} {s.IntervalUnit})").ToList();
+        var list = _config.Schedules.Select(s => Markup.Escape($"{s.Id} — {s.Description} (cada {s.IntervalValue} {s.IntervalUnit})")).ToList();
         list.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -734,9 +734,9 @@ private async Task ChangeStartModeAsync()
         var index = list.IndexOf(selected);
         var sched = _config.Schedules[index];
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {_config.AudioFolder}";
-        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({sched.AudioFile}):", sched.AudioFile);
-        var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({sched.Description}):", sched.Description);
+        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {Markup.Escape(_config.AudioFolder)}";
+        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({Markup.Escape(sched.AudioFile)}):", sched.AudioFile);
+        var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(sched.Description)}):", sched.Description);
         var newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
         var newUnit = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -756,7 +756,7 @@ private async Task ChangeStartModeAsync()
             };
         }
 
-        AnsiConsole.MarkupLine($"[green]✓ Programación '{sched.Id}' actualizada[/]");
+        AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(sched.Id)}' actualizada[/]");
         await WaitForKeyAsync();
     }
 
@@ -769,7 +769,7 @@ private async Task ChangeStartModeAsync()
             return;
         }
 
-        var list = _config.Schedules.Select(s => $"{s.Id} — {s.Description}").ToList();
+        var list = _config.Schedules.Select(s => Markup.Escape($"{s.Id} — {s.Description}")).ToList();
         list.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -782,11 +782,11 @@ private async Task ChangeStartModeAsync()
         var index = list.IndexOf(selected);
         var sched = _config.Schedules[index];
 
-        if (AnsiConsole.Confirm($"¿Eliminar programación '{sched.Id}'?"))
+        if (AnsiConsole.Confirm($"¿Eliminar programación '{Markup.Escape(sched.Id)}'?"))
         {
             lock (_configLock) { _config.Schedules.RemoveAt(index); }
             _lastSchedulePlay.TryRemove(sched.Id, out _);
-            AnsiConsole.MarkupLine($"[red]✓ Programación '{sched.Id}' eliminada[/]");
+            AnsiConsole.MarkupLine($"[red]✓ Programación '{Markup.Escape(sched.Id)}' eliminada[/]");
         }
         await WaitForKeyAsync();
     }
@@ -823,12 +823,12 @@ private async Task ChangeStartModeAsync()
         foreach (var mapping in _config.Clients)
         {
             _clients.TryGetValue(mapping.Id, out var state);
-            var ip = state?.Ip ?? "—";
+            var ip = Markup.Escape(state?.Ip ?? "—");
             var status = state?.Status ?? "[red]Desconectado[/]";
-            var lastTrigger = state?.LastTrigger ?? "—";
-            var audioName = Path.GetFileName(mapping.AudioFile);
+            var lastTrigger = Markup.Escape(state?.LastTrigger ?? "—");
+            var audioName = Markup.Escape(Path.GetFileName(mapping.AudioFile));
 
-            table.AddRow(mapping.Id, ip, status, audioName, lastTrigger);
+            table.AddRow(Markup.Escape(mapping.Id), ip, status, audioName, lastTrigger);
         }
 
         return table;
@@ -876,8 +876,8 @@ private async Task ChangeStartModeAsync()
                 ? (next <= DateTime.Now ? "[yellow]Ya[/]" : next.ToString("HH:mm:ss"))
                 : "[red]—[/]";
             var status = s.Enabled ? "[green]Activo[/]" : "[red]Inactivo[/]";
-            var audioName = Path.GetFileName(s.AudioFile);
-            var intervalText = $"Cada {s.IntervalValue} {s.IntervalUnit}";
+            var audioName = Markup.Escape(Path.GetFileName(s.AudioFile));
+            var intervalText = $"Cada {s.IntervalValue} {Markup.Escape(s.IntervalUnit)}";
 
             table.AddRow(audioName, intervalText, nextText, status);
         }

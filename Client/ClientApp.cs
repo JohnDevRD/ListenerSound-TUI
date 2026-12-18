@@ -68,7 +68,7 @@ public class ClientApp
 
                 if (response == null || response.StartsWith(Protocol.ErrorPrefix))
                 {
-                    _status = $"[red]Error: {response?[6..] ?? "Sin respuesta"}[/]";
+                    _status = $"[red]Error: {Markup.Escape(response?[6..] ?? "Sin respuesta")}[/]";
                     Disconnect();
                     await Task.Delay(3000, _cts.Token);
                     continue;
@@ -88,7 +88,7 @@ public class ClientApp
                     if (line == Protocol.OkPrefix)
                         _lastEvent = "[green]✓ Audio disparado[/]";
                     else if (line.StartsWith(Protocol.ErrorPrefix))
-                        _lastEvent = $"[red]✗ {line[6..]}[/]";
+                        _lastEvent = $"[red]✗ {Markup.Escape(line[6..])}[/]";
                 }
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested)
@@ -97,7 +97,7 @@ public class ClientApp
             }
             catch (Exception ex)
             {
-                _status = $"[red]Sin conexión: {ex.Message}[/]";
+                _status = $"[red]Sin conexión: {Markup.Escape(ex.Message)}[/]";
                 LogFile.Append($"Error de conexión: {ex.Message}");
             }
             finally
@@ -136,7 +136,7 @@ public class ClientApp
         catch (Exception ex)
         {
             _isConnected = false;
-            _status = $"[red]Error de conexión: {ex.Message}[/]";
+            _status = $"[red]Error de conexión: {Markup.Escape(ex.Message)}[/]";
             Disconnect();
         }
         finally
@@ -222,7 +222,7 @@ public class ClientApp
                 case "Cambiar IP del servidor":
                     var ip = InputPrompt.AskNonEmpty("[bold]IP del servidor[/]:", _config.ServerIp);
                     _config.ServerIp = ip;
-                    AnsiConsole.MarkupLine($"[green]✓ IP cambiada a {ip}[/]");
+                    AnsiConsole.MarkupLine($"[green]✓ IP cambiada a {Markup.Escape(ip)}[/]");
                     await WaitForKeyAsync();
                     break;
                 case "Cambiar puerto":
@@ -234,7 +234,7 @@ public class ClientApp
                 case "Cambiar ID de cliente":
                     var id = InputPrompt.AskNonEmpty("[bold]ID del cliente[/]:", _config.ClientId);
                     _config.ClientId = id;
-                    AnsiConsole.MarkupLine($"[green]✓ ID cambiado a '{id}'[/]");
+                    AnsiConsole.MarkupLine($"[green]✓ ID cambiado a '{Markup.Escape(id)}'[/]");
                     await WaitForKeyAsync();
                     break;
                 case "Cambiar token de acceso":
@@ -334,11 +334,15 @@ private async Task ChangeStartModeAsync()
 
     private Panel BuildLayout()
     {
+        var clientId = Markup.Escape(_config.ClientId);
+        var serverIp = Markup.Escape(_config.ServerIp);
+        var assignedAudio = Markup.Escape(_assignedAudio);
+
         var content = new Markup($@"
-[bold]Cliente:[/] {_config.ClientId}
-[bold]Servidor:[/] {_config.ServerIp}:{_config.ServerPort}
+[bold]Cliente:[/] {clientId}
+[bold]Servidor:[/] {serverIp}:{_config.ServerPort}
 [bold]Estado:[/] {_status}
-[bold]Audio Asignado:[/] {_assignedAudio}
+[bold]Audio Asignado:[/] {assignedAudio}
 [bold]Tecla Disparo:[/] {_triggerKey}
 [bold]Último Evento:[/] {_lastEvent}
 
@@ -349,7 +353,7 @@ Minimizar o cerrar oculta la ventana a la bandeja. Doble clic en el icono para v
 
         return new Panel(Align.Center(content, VerticalAlignment.Middle))
         {
-            Header = new PanelHeader($"[yellow]{_config.ClientId}[/]"),
+            Header = new PanelHeader($"[yellow]{clientId}[/]"),
             Border = BoxBorder.Rounded,
             Expand = true,
         };
