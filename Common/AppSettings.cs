@@ -33,7 +33,7 @@ public static class AppSettings
         {
             var settings = new AppSettingsFile { Mode = Normalize(mode) };
             var json = JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(path, json);
+            AtomicFile.WriteAllText(path, json);
         }
         catch { }
     }

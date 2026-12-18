@@ -318,7 +318,7 @@ private async Task ChangeStartModeAsync()
     private async Task SaveConfigAsync()
     {
         var json = System.Text.Json.JsonSerializer.Serialize(_config, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-        await File.WriteAllTextAsync(_configPath, json);
+        AtomicFile.WriteAllText(_configPath, json);
         AnsiConsole.MarkupLine("[green]✓ Configuración guardada[/]");
         await Task.Delay(500);
         _isConnected = false;
