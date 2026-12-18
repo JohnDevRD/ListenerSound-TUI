@@ -195,6 +195,17 @@ public class ServerApp
 
         try
         {
+            if (!File.Exists(fullPath))
+            {
+                AddLog($"[red]Error[/]: archivo no encontrado [yellow]{fullPath}[/]");
+                try
+                {
+                    await writer.WriteLineAsync($"{Protocol.ErrorPrefix}:Archivo de audio no encontrado");
+                }
+                catch { /* si el cliente ya se desconectó, el log ya registró el error */ }
+                return;
+            }
+
             if (_clients.TryGetValue(clientId, out state))
             {
                 state.Status = "[yellow]▶ Reproduciendo[/]";
@@ -202,12 +213,6 @@ public class ServerApp
 
             AddLog($"'{clientId}' [yellow]▶[/] [cyan]{audioName}[/]");
             await writer.WriteLineAsync(Protocol.OkPrefix);
-
-            if (!File.Exists(fullPath))
-            {
-                AddLog($"[red]Error[/]: archivo no encontrado [yellow]{fullPath}[/]");
-                return;
-            }
 
             // Silencia/reduce las demás aplicaciones de Windows mientras se reproduce el audio
             using (SystemAudioDucker.DuckOtherApplications())
@@ -229,7 +234,8 @@ public class ServerApp
         }
         finally
         {
-            if (_clients.TryGetValue(clientId, out var s) && s.Status == "[yellow]▶ Reproduciendo[/]")
+            if (_clients.TryGetValue(clientId, out var s)
+                && (s.Status == "[yellow]▶ Reproduciendo[/]" || s.Status == "[yellow]⏳ En cola[/]"))
             {
                 s.Status = "[green]Conectado[/]";
             }
