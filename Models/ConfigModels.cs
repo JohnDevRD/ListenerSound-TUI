@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace ListenerSound.Models;
@@ -16,6 +17,10 @@ public class AudioSchedule
     public string Description { get; set; } = "";
     public int IntervalValue { get; set; } = 5;
     public string IntervalUnit { get; set; } = "minutos";
+    // Si es true se repite cada IntervalValue/IntervalUnit; si es false se
+    // reproduce una sola vez al día a la hora indicada en DailyTime (HH:mm).
+    public bool Repeat { get; set; } = true;
+    public string DailyTime { get; set; } = "08:00";
     public bool Enabled { get; set; } = true;
 }
 
@@ -50,6 +55,45 @@ public class ServerConfig
         "horas" => TimeSpan.FromHours(s.IntervalValue),
         _ => TimeSpan.FromMinutes(s.IntervalValue)
     };
+
+    public static bool TryParseDailyTime(string? text, out TimeSpan time)
+    {
+        time = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (!TimeOnly.TryParseExact(text.Trim(), ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return false;
+        time = parsed.ToTimeSpan();
+        return true;
+    }
+
+    public static TimeSpan GetDailyTime(AudioSchedule s) =>
+        TryParseDailyTime(s.DailyTime, out var time) ? time : new TimeSpan(8, 0, 0);
+
+    public static string FormatDailyTime(AudioSchedule s)
+    {
+        var time = GetDailyTime(s);
+        return time.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+    }
+
+    // Próxima fecha/hora en que debe dispararse la programación según su modo:
+    // - Repeat = true: última reproducción + intervalo.
+    // - Repeat = false: una vez al día a DailyTime (hoy si aún no ocurrió/pasó la
+    //   última reproducción; si ya se reprodujo hoy, mañana a esa misma hora).
+    // Devuelve null si la programación está deshabilitada.
+    public static DateTime? GetNextScheduleRun(AudioSchedule s, DateTime now, DateTime lastPlay)
+    {
+        if (!s.Enabled) return null;
+
+        if (s.Repeat)
+        {
+            if (lastPlay == DateTime.MinValue) return DateTime.MinValue;
+            try { return lastPlay + GetScheduleInterval(s); }
+            catch (ArgumentOutOfRangeException) { return DateTime.MaxValue; }
+        }
+
+        var todayTarget = now.Date + GetDailyTime(s);
+        return lastPlay < todayTarget ? todayTarget : todayTarget.AddDays(1);
+    }
 }
 
 public class ClientConfig

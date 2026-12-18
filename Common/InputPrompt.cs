@@ -1,3 +1,4 @@
+using ListenerSound.Models;
 using Spectre.Console;
 
 namespace ListenerSound.Common;
@@ -34,6 +35,20 @@ public static class InputPrompt
             var value = AnsiConsole.Ask<string>(prompt, current).Trim();
             if (value.Length > 0) return value;
             AnsiConsole.MarkupLine("[red]El valor no puede estar vacío.[/]");
+        }
+    }
+
+    public static string AskTimeOfDay(string prompt, string current)
+    {
+        var fallback = ServerConfig.TryParseDailyTime(current, out var validTime)
+            ? validTime.ToString(@"hh\:mm")
+            : "08:00";
+        while (true)
+        {
+            var text = AnsiConsole.Ask<string>(prompt, fallback);
+            if (ServerConfig.TryParseDailyTime(text, out var time))
+                return time.ToString(@"hh\:mm");
+            AnsiConsole.MarkupLine("[red]Ingrese una hora válida en formato HH:mm (ej: 08:00 o 18:30).[/]");
         }
     }
 }

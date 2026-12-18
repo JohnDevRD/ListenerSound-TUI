@@ -90,6 +90,8 @@ Define el puerto, la carpeta de audios y qué audio reproduce cada cliente:
       "Description": "Campana cada hora",
       "IntervalValue": 1,
       "IntervalUnit": "horas",
+      "Repeat": true,
+      "DailyTime": "08:00",
       "Enabled": true
     }
   ]
@@ -140,7 +142,12 @@ Tanto en modo **Servidor** como en modo **Cliente**, ListenerSound incluye integ
 
 ## Programación de audios
 
-El servidor permite reproducir audios automáticamente cada cierto intervalo (segundos, minutos u horas). Configurable desde el menú `C`. Al iniciar el servidor, cada programación habilitada espera su intervalo antes del primer disparo; desde el editor podés activarlas o desactivarlas y conservar la unidad actual al editarlas.
+El servidor permite reproducir audios automáticamente de dos formas, configurables desde el menú `C`:
+
+- **Repetición activada** (`Repeat: true`): se reproduce cada cierto intervalo (segundos, minutos u horas). Al iniciar el servidor, cada programación habilitada espera su intervalo antes del primer disparo.
+- **Repetición desactivada** (`Repeat: false`): se reproduce **una sola vez al día**, a la hora indicada en `DailyTime` (formato `HH:mm`, por ejemplo `"08:00"`). Si el servidor arranca después de esa hora, espera al día siguiente; si ya se reprodujo hoy, no vuelve a sonar hasta mañana.
+
+Desde el editor podés activar o desactivar la repetición, elegir la hora diaria, y activar/desactivar cada programación conservando su configuración actual. Las configuraciones viejas sin `Repeat` se consideran repetitivas (`true`) para no cambiar su comportamiento.
 
 ## Tests
 

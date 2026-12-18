@@ -349,6 +349,8 @@ public class ServerApp
 
         while (!_cts.IsCancellationRequested)
         {
+            var now = DateTime.Now;
+
             // Snapshot bajo lock: el editor puede modificar _config.Schedules en otro hilo.
             List<AudioSchedule> enabledSchedules;
             lock (_configLock)
@@ -359,11 +361,11 @@ public class ServerApp
             foreach (var s in enabledSchedules)
             {
                 var lastPlay = _lastSchedulePlay.GetValueOrDefault(s.Id, DateTime.MinValue);
-                var interval = ServerConfig.GetScheduleInterval(s);
+                var nextRun = ServerConfig.GetNextScheduleRun(s, now, lastPlay);
 
-                if (DateTime.Now - lastPlay >= interval)
+                if (nextRun is DateTime next && next <= now)
                 {
-                    _lastSchedulePlay[s.Id] = DateTime.Now;
+                    _lastSchedulePlay[s.Id] = now;
                     _ = PlayScheduledAudioAsync(s);
                 }
             }
@@ -831,8 +833,20 @@ private async Task ChangeStartModeAsync()
         var audioFile = PromptAudioFile("Archivo de audio de la programación");
         if (audioFile == null) return;
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/]:");
-        var intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
-        var intervalUnit = PromptIntervalUnit();
+        var repeat = AnsiConsole.Confirm(
+            "[bold]¿Repetir cada cierto tiempo?[/] (No = una sola vez al día)", true);
+        var intervalValue = 5;
+        var intervalUnit = "minutos";
+        var dailyTime = "08:00";
+        if (repeat)
+        {
+            intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
+            intervalUnit = PromptIntervalUnit();
+        }
+        else
+        {
+            dailyTime = InputPrompt.AskTimeOfDay("[bold]Hora de reproducción diaria (HH:mm)[/]:", dailyTime);
+        }
 
         lock (_configLock)
         {
@@ -843,6 +857,8 @@ private async Task ChangeStartModeAsync()
                 Description = description,
                 IntervalValue = intervalValue,
                 IntervalUnit = intervalUnit,
+                Repeat = repeat,
+                DailyTime = dailyTime,
                 Enabled = true
             });
             _lastSchedulePlay[id] = DateTime.Now;
@@ -863,7 +879,12 @@ private async Task ChangeStartModeAsync()
         }
 
         var list = _config.Schedules.Select(s =>
-            Markup.Escape($"{s.Id} — {s.Description} (cada {s.IntervalValue} {s.IntervalUnit}) — {(s.Enabled ? "Activa" : "Inactiva")}")).ToList();
+        {
+            var frequency = s.Repeat
+                ? $"cada {s.IntervalValue} {s.IntervalUnit}"
+                : $"diario {ServerConfig.FormatDailyTime(s)}";
+            return Markup.Escape($"{s.Id} — {s.Description} ({frequency}) — {(s.Enabled ? "Activa" : "Inactiva")}");
+        }).ToList();
         list.Add("Cancelar");
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -879,10 +900,27 @@ private async Task ChangeStartModeAsync()
         var newAudio = PromptAudioFile($"Archivo de audio para programación '{sched.Id}'", sched.AudioFile);
         if (newAudio == null) return;
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(sched.Description)}):", sched.Description);
-        var newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
-        var newUnit = PromptIntervalUnit(sched.IntervalUnit);
+        var repeat = AnsiConsole.Confirm(
+            $"[bold]¿Repetir cada cierto tiempo?[/] (actual: {(sched.Repeat ? "Sí" : "No, una vez al día")})", sched.Repeat);
+        var newInterval = sched.IntervalValue;
+        var newUnit = sched.IntervalUnit;
+        var currentDaily = ServerConfig.FormatDailyTime(sched);
+        var newDailyTime = currentDaily;
+        if (repeat)
+        {
+            newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
+            newUnit = PromptIntervalUnit(sched.IntervalUnit);
+        }
+        else
+        {
+            newDailyTime = InputPrompt.AskTimeOfDay(
+                $"[bold]Hora de reproducción diaria (HH:mm)[/] (actual: {currentDaily}):", currentDaily);
+        }
         var enabled = AnsiConsole.Confirm(
             $"¿Programación activa? (actual: {(sched.Enabled ? "Sí" : "No")})", sched.Enabled);
+
+        var timingChanged = sched.Repeat != repeat
+            || (!repeat && !string.Equals(currentDaily, newDailyTime, StringComparison.Ordinal));
 
         lock (_configLock)
         {
@@ -893,9 +931,11 @@ private async Task ChangeStartModeAsync()
                 Description = newDesc,
                 IntervalValue = newInterval,
                 IntervalUnit = newUnit,
+                Repeat = repeat,
+                DailyTime = newDailyTime,
                 Enabled = enabled
             };
-            if (!sched.Enabled && enabled)
+            if ((!sched.Enabled && enabled) || (enabled && timingChanged))
                 _lastSchedulePlay[sched.Id] = DateTime.Now;
         }
 
@@ -1007,23 +1047,29 @@ private async Task ChangeStartModeAsync()
         var table = new Table()
             .Border(TableBorder.Rounded)
             .AddColumn("Audio")
-            .AddColumn("Intervalo")
+            .AddColumn("Frecuencia")
             .AddColumn("Próximo")
             .AddColumn("Estado");
 
+        var now = DateTime.Now;
         foreach (var s in schedules)
         {
             var lastPlay = _lastSchedulePlay.GetValueOrDefault(s.Id, DateTime.MinValue);
-            var interval = ServerConfig.GetScheduleInterval(s);
-            var next = lastPlay + interval;
-            var nextText = s.Enabled
-                ? (next <= DateTime.Now ? "[yellow]Ya[/]" : next.ToString("HH:mm:ss"))
-                : "[red]—[/]";
+            var next = ServerConfig.GetNextScheduleRun(s, now, lastPlay);
+            var nextText = next == null
+                ? "[red]—[/]"
+                : next.Value <= now
+                    ? "[yellow]Ya[/]"
+                    : next.Value.Date == now.Date
+                        ? next.Value.ToString("HH:mm:ss")
+                        : next.Value.ToString("dd/MM HH:mm");
             var status = s.Enabled ? "[green]Activo[/]" : "[red]Inactivo[/]";
             var audioName = Markup.Escape(Path.GetFileName(s.AudioFile));
-            var intervalText = $"Cada {s.IntervalValue} {Markup.Escape(s.IntervalUnit)}";
+            var frequencyText = s.Repeat
+                ? $"Cada {s.IntervalValue} {Markup.Escape(s.IntervalUnit)}"
+                : $"Diario {ServerConfig.FormatDailyTime(s)}";
 
-            table.AddRow(audioName, intervalText, nextText, status);
+            table.AddRow(audioName, frequencyText, nextText, status);
         }
 
         return new Panel(table)
