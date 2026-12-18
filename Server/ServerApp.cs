@@ -25,6 +25,13 @@ public class ServerApp
     private readonly SemaphoreSlim _audioGate = new(1, 1);
     private readonly object _configLock = new();
     private WindowsTray? _tray;
+    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".wav", ".mp3", ".aif", ".aiff"
+    };
+    private const string ManualAudioOption = "__manual__";
+    private const string CancelAudioOption = "__cancel__";
+    private sealed record AudioOption(string Value, string Label);
 
     public ServerApp(ServerConfig config, string configPath, string settingsPath, bool startHidden = false)
     {
@@ -545,8 +552,8 @@ public class ServerApp
             return;
         }
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {Markup.Escape(_config.AudioFolder)})";
-        var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
+        var audioFile = PromptAudioFile("Archivo de audio del cliente");
+        if (audioFile == null) return;
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/] (opcional):", "");
 
         _config.Clients.Add(new ClientMapping
@@ -566,6 +573,85 @@ public class ServerApp
         var fullPath = _config.GetFullAudioPathByName(audioFile);
         if (File.Exists(fullPath)) return;
         AnsiConsole.MarkupLine($"[yellow]⚠ No se encontró el archivo de audio[/]: [cyan]{Markup.Escape(fullPath)}[/]");
+    }
+
+    // Selector de audio: lista los archivos de la carpeta configurada (con búsqueda
+    // escribiendo), permite escribir un nombre/ruta manual o cancelar.
+    private string? PromptAudioFile(string title, string? currentAudio = null)
+    {
+        var usingCurrentDirectory = string.IsNullOrWhiteSpace(_config.AudioFolder);
+        var folder = usingCurrentDirectory ? Directory.GetCurrentDirectory() : _config.AudioFolder!;
+        var files = new List<string>();
+
+        try
+        {
+            if (Directory.Exists(folder))
+            {
+                files = Directory.EnumerateFiles(folder)
+                    .Where(f => AudioExtensions.Contains(Path.GetExtension(f)))
+                    .Select(f => Path.GetFileName(f))
+                    .Where(n => !string.IsNullOrEmpty(n))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            else
+            {
+                AnsiConsole.MarkupLine($"[yellow]⚠ No se encontró la carpeta de audios[/]: [cyan]{Markup.Escape(folder)}[/]");
+                AnsiConsole.MarkupLine("[yellow]Configúrela con 'Cambiar carpeta de audios' o escriba el nombre manualmente.[/]");
+            }
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"[yellow]⚠ No se pudo leer la carpeta de audios[/]: {Markup.Escape(ex.Message)}");
+        }
+
+        if (usingCurrentDirectory)
+            AnsiConsole.MarkupLine("[dim]Sin carpeta de audios configurada: se listan los audios de la carpeta actual.[/]");
+
+        var options = new List<AudioOption>();
+        if (!string.IsNullOrWhiteSpace(currentAudio))
+        {
+            var exists = File.Exists(_config.GetFullAudioPathByName(currentAudio));
+            var marker = exists ? " [green](actual)[/]" : " [yellow](actual, no encontrado)[/]";
+            options.Add(new AudioOption(currentAudio, Markup.Escape(Path.GetFileName(currentAudio)) + marker));
+        }
+
+        foreach (var file in files)
+        {
+            if (!string.IsNullOrWhiteSpace(currentAudio)
+                && string.Equals(file, currentAudio, StringComparison.OrdinalIgnoreCase))
+                continue;
+            options.Add(new AudioOption(file, Markup.Escape(file)));
+        }
+
+        options.Add(new AudioOption(ManualAudioOption, "[cyan]✏ Escribir nombre/ruta manualmente...[/]"));
+        options.Add(new AudioOption(CancelAudioOption, "[red]Cancelar[/]"));
+
+        var folderLabel = usingCurrentDirectory ? "carpeta actual" : folder;
+        var countNote = files.Count == 0 ? "sin archivos de audio" : $"{files.Count} audio(s)";
+        var header = $"[bold]{Markup.Escape(title)}[/] [dim]({countNote} en {Markup.Escape(folderLabel)})[/]";
+
+        var selected = AnsiConsole.Prompt(
+            new SelectionPrompt<AudioOption>()
+                .Title(header)
+                .PageSize(12)
+                .EnableSearch()
+                .SearchPlaceholderText("[grey]Escriba para filtrar...[/]")
+                .MoreChoicesText("[grey](Use flechas o escriba para filtrar)[/]")
+                .UseConverter(o => o.Label)
+                .AddChoices(options));
+
+        if (selected.Value == CancelAudioOption) return null;
+
+        if (selected.Value == ManualAudioOption)
+        {
+            var prompt = usingCurrentDirectory
+                ? "[bold]Nombre o ruta del archivo de audio[/]:"
+                : $"[bold]Nombre del archivo de audio[/] (en {Markup.Escape(folder)}):";
+            return InputPrompt.AskNonEmpty(prompt, currentAudio ?? "");
+        }
+
+        return selected.Value;
     }
 
     private static string PromptIntervalUnit(string? current = null)
@@ -607,8 +693,8 @@ public class ServerApp
         var index = ids.IndexOf(selected);
         var client = _config.Clients[index];
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {Markup.Escape(_config.AudioFolder)}";
-        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({Markup.Escape(client.AudioFile)}):", client.AudioFile);
+        var newAudio = PromptAudioFile($"Archivo de audio para '{client.Id}'", client.AudioFile);
+        if (newAudio == null) return;
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(client.Description)}):", client.Description);
 
         _config.Clients[index] = client with { AudioFile = newAudio, Description = newDesc };
@@ -742,8 +828,8 @@ private async Task ChangeStartModeAsync()
             return;
         }
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {Markup.Escape(_config.AudioFolder)})";
-        var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
+        var audioFile = PromptAudioFile("Archivo de audio de la programación");
+        if (audioFile == null) return;
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/]:");
         var intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
         var intervalUnit = PromptIntervalUnit();
@@ -763,6 +849,7 @@ private async Task ChangeStartModeAsync()
         }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(id)}' agregada[/]");
+        WarnIfAudioMissing(audioFile);
         await WaitForKeyAsync();
     }
 
@@ -789,8 +876,8 @@ private async Task ChangeStartModeAsync()
         var index = list.IndexOf(selected);
         var sched = _config.Schedules[index];
 
-        var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {Markup.Escape(_config.AudioFolder)}";
-        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({Markup.Escape(sched.AudioFile)}):", sched.AudioFile);
+        var newAudio = PromptAudioFile($"Archivo de audio para programación '{sched.Id}'", sched.AudioFile);
+        if (newAudio == null) return;
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({Markup.Escape(sched.Description)}):", sched.Description);
         var newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
         var newUnit = PromptIntervalUnit(sched.IntervalUnit);
@@ -813,6 +900,7 @@ private async Task ChangeStartModeAsync()
         }
 
         AnsiConsole.MarkupLine($"[green]✓ Programación '{Markup.Escape(sched.Id)}' actualizada[/]");
+        WarnIfAudioMissing(newAudio);
         await WaitForKeyAsync();
     }
 

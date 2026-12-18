@@ -120,6 +120,8 @@ Cada PC cliente tiene su propio archivo de configuración:
 
 Presioná **C** dentro de la TUI (tanto en servidor como cliente) para abrir un menú interactivo donde podés modificar toda la configuración sin editar archivos JSON manualmente. El editor valida puertos (1–65535), intervalos mayores que cero y campos obligatorios; al agregar o editar un cliente avisa si el archivo de audio no existe en la carpeta configurada.
 
+En el servidor, al agregar o editar un cliente o una programación, **el archivo de audio se elige de una lista** con los audios encontrados en la carpeta configurada (`.wav`, `.mp3`, `.aif`, `.aiff`), en vez de escribir el nombre a mano. La lista permite **escribir para filtrar** (búsqueda), marca el audio actual al editar y ofrece las opciones *Escribir nombre/ruta manualmente…* y *Cancelar*. Si la carpeta no existe o no tiene audios, avisa y deja escribir el nombre manualmente.
+
 ## Teclas disponibles y Disparo Global
 
 - Podés configurar cualquier `ConsoleKey` de .NET: `F1`-`F24`, `A`-`Z`, `0`-`9`, `Spacebar`, `Enter`, `Tab`, etc.
