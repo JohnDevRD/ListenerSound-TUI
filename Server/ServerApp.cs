@@ -431,7 +431,7 @@ public class ServerApp
 
     private async Task AddClientAsync()
     {
-        var id = AnsiConsole.Ask<string>("[bold]ID del cliente[/] (ej: PC16):");
+        var id = InputPrompt.AskNonEmpty("[bold]ID del cliente[/] (ej: PC16):");
         if (_config.Clients.Any(c => c.Id == id))
         {
             AnsiConsole.MarkupLine("[red]Ya existe un cliente con ese ID[/]");
@@ -440,7 +440,7 @@ public class ServerApp
         }
 
         var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {_config.AudioFolder})";
-        var audioFile = AnsiConsole.Ask<string>($"[bold]Nombre del archivo de audio[/]{folderHint}:");
+        var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/] (opcional):", "");
 
         _config.Clients.Add(new ClientMapping
@@ -477,7 +477,7 @@ public class ServerApp
         var client = _config.Clients[index];
 
         var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {_config.AudioFolder}";
-        var newAudio = AnsiConsole.Ask<string>($"[bold]Archivo de audio[/]{folderHint} ({client.AudioFile}):", client.AudioFile);
+        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({client.AudioFile}):", client.AudioFile);
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({client.Description}):", client.Description);
 
         _config.Clients[index] = client with { AudioFile = newAudio, Description = newDesc };
@@ -526,7 +526,7 @@ public class ServerApp
 
     private async Task ChangePortAsync()
     {
-        var port = AnsiConsole.Ask<int>("[bold]Puerto[/]:", _config.Port);
+        var port = InputPrompt.AskPort("[bold]Puerto[/] (1-65535):", _config.Port);
         _config.Port = port;
         AnsiConsole.MarkupLine($"[green]✓ Puerto cambiado a {port}[/]");
         await WaitForKeyAsync();
@@ -569,8 +569,10 @@ public class ServerApp
 
     private async Task ChangeAllowedIpsAsync()
     {
-        var hint = _config.AllowedIps.Count > 0 ? string.Join(", ", _config.AllowedIps) : "(vacío = permitir todas)";
-        var input = AnsiConsole.Ask<string>("[bold]IPs permitidas[/] (separadas por coma):", hint);
+        // Si no hay IPs configuradas, el valor por defecto DEBE ser vacío para que
+        // apretar Enter mantenga "permitir todas" (antes se guardaba el texto de ayuda).
+        var current = string.Join(", ", _config.AllowedIps);
+        var input = AnsiConsole.Ask<string>("[bold]IPs permitidas[/] (separadas por coma, vacío = permitir todas):", current);
         _config.AllowedIps = input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         AnsiConsole.MarkupLine(_config.AllowedIps.Count == 0
             ? "[yellow]Se permiten todas las IPs[/]"
@@ -600,7 +602,7 @@ private async Task ChangeStartModeAsync()
     }
     private async Task AddScheduleAsync()
     {
-        var id = AnsiConsole.Ask<string>("[bold]ID de la programación[/] (ej: S1):");
+        var id = InputPrompt.AskNonEmpty("[bold]ID de la programación[/] (ej: S1):");
         if (_config.Schedules.Any(s => s.Id == id))
         {
             AnsiConsole.MarkupLine("[red]Ya existe una programación con ese ID[/]");
@@ -609,9 +611,9 @@ private async Task ChangeStartModeAsync()
         }
 
         var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" (en {_config.AudioFolder})";
-        var audioFile = AnsiConsole.Ask<string>($"[bold]Nombre del archivo de audio[/]{folderHint}:");
+        var audioFile = InputPrompt.AskNonEmpty($"[bold]Nombre del archivo de audio[/]{folderHint}:");
         var description = AnsiConsole.Ask<string>("[bold]Descripción[/]:");
-        var intervalValue = AnsiConsole.Ask<int>("[bold]Intervalo[/] (cada cuánto):", 5);
+        var intervalValue = InputPrompt.AskPositiveInt("[bold]Intervalo[/] (cada cuánto):", 5);
         var intervalUnit = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
                 .Title("[bold]Unidad de tiempo[/]")
@@ -654,9 +656,9 @@ private async Task ChangeStartModeAsync()
         var sched = _config.Schedules[index];
 
         var folderHint = string.IsNullOrEmpty(_config.AudioFolder) ? "" : $" en {_config.AudioFolder}";
-        var newAudio = AnsiConsole.Ask<string>($"[bold]Archivo de audio[/]{folderHint} ({sched.AudioFile}):", sched.AudioFile);
+        var newAudio = InputPrompt.AskNonEmpty($"[bold]Archivo de audio[/]{folderHint} ({sched.AudioFile}):", sched.AudioFile);
         var newDesc = AnsiConsole.Ask<string>($"[bold]Descripción[/] ({sched.Description}):", sched.Description);
-        var newInterval = AnsiConsole.Ask<int>($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
+        var newInterval = InputPrompt.AskPositiveInt($"[bold]Intervalo[/] ({sched.IntervalValue}):", sched.IntervalValue);
         var newUnit = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
                 .Title("[bold]Unidad de tiempo[/]")

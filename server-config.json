@@ -1,9 +1,7 @@
 {
   "Port": 5000,
   "AuthToken": "",
-  "AllowedIps": [
-    "(vac\u00EDo = permitir todas)"
-  ],
+  "AllowedIps": [],
   "AudioFolder": "C:\\Audios",
   "Clients": [
     {

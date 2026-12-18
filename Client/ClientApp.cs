@@ -220,19 +220,19 @@ public class ClientApp
             switch (choice)
             {
                 case "Cambiar IP del servidor":
-                    var ip = AnsiConsole.Ask<string>("[bold]IP del servidor[/]:", _config.ServerIp);
+                    var ip = InputPrompt.AskNonEmpty("[bold]IP del servidor[/]:", _config.ServerIp);
                     _config.ServerIp = ip;
                     AnsiConsole.MarkupLine($"[green]✓ IP cambiada a {ip}[/]");
                     await WaitForKeyAsync();
                     break;
                 case "Cambiar puerto":
-                    var port = AnsiConsole.Ask<int>("[bold]Puerto[/]:", _config.ServerPort);
+                    var port = InputPrompt.AskPort("[bold]Puerto[/] (1-65535):", _config.ServerPort);
                     _config.ServerPort = port;
                     AnsiConsole.MarkupLine($"[green]✓ Puerto cambiado a {port}[/]");
                     await WaitForKeyAsync();
                     break;
                 case "Cambiar ID de cliente":
-                    var id = AnsiConsole.Ask<string>("[bold]ID del cliente[/]:", _config.ClientId);
+                    var id = InputPrompt.AskNonEmpty("[bold]ID del cliente[/]:", _config.ClientId);
                     _config.ClientId = id;
                     AnsiConsole.MarkupLine($"[green]✓ ID cambiado a '{id}'[/]");
                     await WaitForKeyAsync();
