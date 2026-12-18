@@ -14,7 +14,7 @@ public class ServerApp
     private readonly ServerConfig _config;
     private readonly string _configPath;
     private readonly string _settingsPath;
-    private TcpListener? _listener;
+    private volatile TcpListener? _listener;
     private CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, ClientState> _clients = [];
     private readonly List<string> _logEntries = [];
@@ -53,7 +53,8 @@ public class ServerApp
 
         _cts.Cancel();
         _tray.Dispose();
-        _listener.Stop();
+        _listener?.Stop();
+        CloseAllClients();
         AddLog("[red]Servidor detenido[/]");
     }
 
@@ -77,16 +78,37 @@ public class ServerApp
     {
         while (!_cts.IsCancellationRequested)
         {
-            TcpClient? tcpClient;
+            var listener = _listener;
+            if (listener == null)
+            {
+                await Task.Delay(100);
+                continue;
+            }
+
+            TcpClient tcpClient;
             try
             {
-                tcpClient = await _listener!.AcceptTcpClientAsync();
+                tcpClient = await listener.AcceptTcpClientAsync(_cts.Token);
             }
-            catch (ObjectDisposedException) { continue; }
-            catch (NullReferenceException) { continue; }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                // El listener se detuvo (p. ej. al recargar la configuración); seguir
+                // esperando el nuevo listener en lugar de matar el loop de aceptación.
+                await Task.Delay(100);
+                continue;
+            }
+            catch (SocketException)
+            {
+                if (_cts.IsCancellationRequested) break;
+                await Task.Delay(100);
+                continue;
+            }
 
-            if (tcpClient != null)
-                _ = HandleClientAsync(tcpClient);
+            _ = HandleClientAsync(tcpClient);
         }
     }
 
@@ -143,33 +165,75 @@ public class ServerApp
                 Ip = ip,
                 AudioFile = mapping.AudioFile,
                 Status = "[green]Conectado[/]",
-                LastTrigger = "—"
+                LastTrigger = "—",
+                Connection = tcpClient
             };
+
+            // Si el mismo ID ya tenía una conexión activa, cerrarla para que no siga
+            // disparando con el mapeo viejo ni pise el estado de esta nueva conexión.
+            _clients.TryGetValue(clientId, out var previous);
             _clients[clientId] = state;
-
-            AddLog($"Cliente '[yellow]{clientId}[/]' conectado desde [cyan]{ip}[/]");
-            await writer.WriteLineAsync($"{Protocol.OkPrefix}:{Path.GetFileName(mapping.AudioFile)}");
-
-            while (!_cts.IsCancellationRequested)
+            if (previous != null && !ReferenceEquals(previous, state))
             {
-                string? line;
-                try { line = await reader.ReadLineAsync(); }
-                catch { break; }
-
-                if (line == null) break;
-
-                if (line == Protocol.TriggerCommand)
-                {
-                    _ = PlayAudioAsync(mapping, clientId, writer);
-                }
-                else if (line == Protocol.ByeCommand)
-                {
-                    break;
-                }
+                try { previous.Connection?.Close(); } catch { }
             }
 
-            _clients.TryRemove(clientId, out _);
-            AddLog($"Cliente '[yellow]{clientId}[/]' [red]desconectado[/]");
+            try
+            {
+                AddLog($"Cliente '[yellow]{clientId}[/]' conectado desde [cyan]{ip}[/]");
+                await writer.WriteLineAsync($"{Protocol.OkPrefix}:{Path.GetFileName(mapping.AudioFile)}");
+
+                while (!_cts.IsCancellationRequested)
+                {
+                    string? line;
+                    try { line = await reader.ReadLineAsync(); }
+                    catch { break; }
+
+                    if (line == null) break;
+
+                    if (line == Protocol.TriggerCommand)
+                    {
+                        _ = PlayAudioAsync(mapping, clientId, writer);
+                    }
+                    else if (line == Protocol.ByeCommand)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
+            finally
+            {
+                // Solo remover si este handler sigue siendo dueño del estado del cliente.
+                if (((ICollection<KeyValuePair<string, ClientState>>)_clients).Remove(new(clientId, state)))
+                    AddLog($"Cliente '[yellow]{clientId}[/]' [red]desconectado[/]");
+            }
+        }
+    }
+
+    private void CloseAllClients()
+    {
+        foreach (var state in _clients.Values)
+        {
+            try { state.Connection?.Close(); } catch { }
+        }
+        _clients.Clear();
+    }
+
+    private void RestartListener()
+    {
+        try
+        {
+            _listener?.Stop();
+            var newListener = new TcpListener(IPAddress.Any, _config.Port);
+            newListener.Start();
+            _listener = newListener;
+        }
+        catch (Exception ex)
+        {
+            AddLog($"[red]Error[/] reiniciando servidor en puerto {_config.Port}: {ex.Message}");
         }
     }
 
@@ -370,11 +434,9 @@ public class ServerApp
             if (_cts.IsCancellationRequested) break;
 
             await ShowConfigEditorAsync();
-            _clients.Clear();
+            CloseAllClients();
             AddLog("[yellow]Configuración actualizada[/]");
-            _listener?.Stop();
-            _listener = new TcpListener(IPAddress.Any, _config.Port);
-            _listener.Start();
+            RestartListener();
         }
     }
 
@@ -834,4 +896,5 @@ public class ClientState
     public string AudioFile { get; set; } = "";
     public string Status { get; set; } = "";
     public string LastTrigger { get; set; } = "";
+    internal TcpClient? Connection { get; set; }
 }
